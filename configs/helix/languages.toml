@@ -1,5 +1,5 @@
 [language-server]
-emmet-ls = { args = ["--stdio"], command = "emmet-language-server" }
+emmet-ls = { args = ["--stdio"], command = "emmet-ls" }
 bufls = { command = "buf", args = ["beta", "lsp"] }
 
 [language-server.rust-analyzer.config]
@@ -88,3 +88,8 @@ indent = { tab-width = 4, unit = "\t" }
 [[language]]
 name = "bash"
 indent = { tab-width = 4, unit = "\t" }
+
+[[language]]
+name = "dart"
+indent = { tab-width = 2, unit = "  " }
+language-servers = [ "dart" ]

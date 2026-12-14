@@ -1,12 +1,12 @@
-FROM alpine:latest AS base
+FROM debian:trixie AS base
 
-RUN apk update && apk upgrade \
-  && apk add --no-cache \
-    build-base \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y \
+    ca-certificates \
+    build-essential \
     sudo \
     iproute2 \
     procps \
-    iputils \
+    iputils-ping \
     netcat-openbsd \
     curl \
     git \
@@ -14,15 +14,31 @@ RUN apk update && apk upgrade \
     desktop-file-utils \
     bash \
     perl \
-    nodejs \
-    npm \
     binaryen \
     python3 \
-    py3-pip \
-    protobuf-c \
-    wl-clipboard
+    python3-pip \
+    protobuf-compiler \
+    wl-clipboard \
+    ripgrep \
+    openssh-client \
+    jq \
+    ncurses-bin \
+    ncurses-term \
+    file \
+    xz-utils \
+    unzip \
+    zip \
+    clang \
+    clangd \
+    cmake \
+    ninja-build \
+    pkg-config \
+    libgtk-3-dev \
+  && rm -rf /var/lib/apt/lists/*
 
-RUN adduser -D -h /home/dev -s /bin/sh dev
+COPY --from=node:24-trixie-slim /usr/local/ /usr/local/
+
+RUN useradd -ms /bin/bash dev
 USER dev:dev
 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | bash -s -- -y
@@ -36,18 +52,21 @@ FROM base AS tools-builder
 
 RUN cargo install cargo-make
 RUN cargo install mandown
-USER root:root
-RUN apk add --no-cache cmake
-USER dev:dev
 WORKDIR /home/dev
 RUN cargo install --locked -- gitui
 RUN cargo install --locked -- zellij
 RUN git clone --branch personal https://github.com/sploders101/helix-editor.git
-RUN cd helix-editor && cargo install --path helix-term --locked
-RUN rm -rf runtime/grammars/sources
+# Build Helix for a global install at /usr/lib/helix/, mirroring the
+# PKGBUILD used on the host. Baking HELIX_DEFAULT_RUNTIME in at compile
+# time (upstream's recommended packager setup) makes `hx` look in
+# /usr/lib/helix/runtime after ~/.config/helix/runtime, so it still works
+# when ~/.config/helix is bind-mounted from a host that has no runtime/
+# in its config dir anymore.
+RUN cd helix-editor && HELIX_DEFAULT_RUNTIME=/usr/lib/helix/runtime cargo build --locked --release -p helix-term
+RUN rm -rf /home/dev/helix-editor/runtime/grammars/sources
 COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /uvx /bin/
 COPY --from=ghcr.io/astral-sh/ruff:0.17.6 /ruff /bin/
-COPY --from=golang:alpine /usr/local/go /usr/local/go
+COPY --from=golang:trixie /usr/local/go /usr/local/go
 ENV PATH="/usr/local/go/bin:${PATH}"
 RUN go install golang.org/x/tools/gopls@latest
 RUN go install github.com/nametake/golangci-lint-langserver@latest
@@ -61,13 +80,34 @@ RUN go install github.com/go-task/task/v3/cmd/task@latest
 RUN go install github.com/pressly/goose/v3/cmd/goose@latest
 RUN go install github.com/air-verse/air@latest
 
+# Flutter SDK (bundles Dart 3.14.3; `dart` on PATH comes from
+# flutter/bin/dart -> bin/cache/dart-sdk, which is also what Helix uses
+# for `dart language-server`). x86_64 uses the pinned tarball (sha256
+# verified); aarch64 has no official tarball, so clone the stable branch
+# and let the tool bootstrap its artifacts (incl. Dart SDK) on first run.
+RUN set -eu; \
+    case "$(uname -m)" in \
+      x86_64) \
+        curl -fsSL -o /tmp/flutter.tar.xz https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.3-stable.tar.xz; \
+        echo "2e33e549e2dc61593bad95296ca55da2bae072c2d84e9c010d80a982037364ce  /tmp/flutter.tar.xz" | sha256sum -c -; \
+        tar -xJf /tmp/flutter.tar.xz -C /home/dev; \
+        rm -f /tmp/flutter.tar.xz ;; \
+      aarch64) \
+        git clone --depth 1 --branch stable https://github.com/flutter/flutter.git /home/dev/flutter ;; \
+      *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    /home/dev/flutter/bin/flutter --version
+
 
 FROM base
 
 USER root:root
 RUN echo 'dev ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers
-RUN apk add --no-cache ncurses ripgrep openssh-client jq
 RUN curl -sSL https://raw.githubusercontent.com/alacritty/alacritty/master/extra/alacritty.info | tic -x -
+# Helix is installed globally under /usr/lib/helix/ (copied in below);
+# link it onto PATH. `helix` mirrors the PKGBUILD's /usr/bin/helix,
+# `hx` preserves the name this image has always provided.
+RUN ln -s /usr/lib/helix/hx /usr/local/bin/hx && ln -s /usr/lib/helix/hx /usr/local/bin/helix
 RUN mkdir /app
 USER dev:dev
 ENV SHELL=/bin/bash
@@ -90,13 +130,23 @@ RUN curl -fsSL https://opencode.ai/v2/install | bash
 ENV PATH="/home/dev/.opencode/bin:${PATH}"
 
 # Copy bin directories
+COPY --from=tools-builder /bin/ruff /bin/uv /bin/uvx /usr/local/bin/
 COPY --chown=dev:dev --from=tools-builder /home/dev/.cargo/bin /home/dev/.cargo/bin
 COPY --chown=dev:dev --from=tools-builder /home/dev/go/bin /home/dev/go/bin
 COPY --chown=dev:dev --from=golangci/golangci-lint:v2.13.2 /usr/bin/golangci-lint /home/dev/go/bin/golangci-lint
-COPY --chown=dev:dev --from=golang:alpine /usr/local/go /usr/local/go
+COPY --chown=dev:dev --from=golang:trixie /usr/local/go /usr/local/go
+COPY --chown=dev:dev --from=tools-builder /home/dev/flutter /home/dev/flutter
+ENV PATH="/home/dev/flutter/bin:${PATH}"
 
-# Copy Helix configs
-COPY --chown=dev:dev --from=tools-builder /home/dev/helix-editor/runtime /home/dev/.config/helix/runtime
+# Copy Helix binary and runtime to the global install location (see
+# tools-builder). The runtime deliberately does not go under
+# ~/.config/helix/: that directory is bind-mounted from the host, which
+# no longer has a runtime/ there, and the mount would shadow a runtime
+# copied into the image anyway.
+COPY --from=tools-builder /home/dev/helix-editor/target/release/hx /usr/lib/helix/hx
+COPY --from=tools-builder /home/dev/helix-editor/runtime /usr/lib/helix/runtime
+
+# Copy Helix configs (defaults for when ~/.config/helix isn't mounted)
 COPY --chown=dev:dev configs/helix/config.toml /home/dev/.config/helix/config.toml
 COPY --chown=dev:dev configs/helix/languages.toml /home/dev/.config/helix/languages.toml
 
