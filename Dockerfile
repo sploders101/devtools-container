@@ -36,7 +36,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y \
     libgtk-3-dev \
   && rm -rf /var/lib/apt/lists/*
 
-COPY --from=node:24-trixie-slim /usr/local/ /usr/local/
+COPY --from=docker.io/node:24-trixie-slim /usr/local/ /usr/local/
 
 RUN useradd -ms /bin/bash dev
 USER dev:dev
@@ -66,7 +66,7 @@ RUN cd helix-editor && HELIX_DEFAULT_RUNTIME=/usr/lib/helix/runtime cargo build 
 RUN rm -rf /home/dev/helix-editor/runtime/grammars/sources
 COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /uvx /bin/
 COPY --from=ghcr.io/astral-sh/ruff:0.17.6 /ruff /bin/
-COPY --from=golang:trixie /usr/local/go /usr/local/go
+COPY --from=docker.io/golang:trixie /usr/local/go /usr/local/go
 ENV PATH="/usr/local/go/bin:${PATH}"
 RUN go install golang.org/x/tools/gopls@latest
 RUN go install github.com/nametake/golangci-lint-langserver@latest
@@ -133,8 +133,8 @@ ENV PATH="/home/dev/.opencode/bin:${PATH}"
 COPY --from=tools-builder /bin/ruff /bin/uv /bin/uvx /usr/local/bin/
 COPY --chown=dev:dev --from=tools-builder /home/dev/.cargo/bin /home/dev/.cargo/bin
 COPY --chown=dev:dev --from=tools-builder /home/dev/go/bin /home/dev/go/bin
-COPY --chown=dev:dev --from=golangci/golangci-lint:v2.13.2 /usr/bin/golangci-lint /home/dev/go/bin/golangci-lint
-COPY --chown=dev:dev --from=golang:trixie /usr/local/go /usr/local/go
+COPY --chown=dev:dev --from=docker.io/golangci/golangci-lint:v2.13.2 /usr/bin/golangci-lint /home/dev/go/bin/golangci-lint
+COPY --chown=dev:dev --from=docker.io/golang:trixie /usr/local/go /usr/local/go
 COPY --chown=dev:dev --from=tools-builder /home/dev/flutter /home/dev/flutter
 ENV PATH="/home/dev/flutter/bin:${PATH}"
 
